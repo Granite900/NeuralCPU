@@ -1,0 +1,177 @@
+<div id="ns-root">
+<style>
+#ns-root{--bg:#0f1d16;--panel:#16281f;--line:#24402f;--ink:#e6f4ea;--soft:#9cbba8;--px:#aae68c;--accent:#ffd166;--bad:#ff6b6b;
+  font:14px/1.45 Inter,system-ui,-apple-system,sans-serif;color:var(--ink);background:var(--bg);padding:16px;border-radius:12px;max-width:1080px}
+#ns-root *{box-sizing:border-box;min-width:0}
+#ns-root h2{margin:0;font-size:22px;font-weight:650;letter-spacing:-.01em}
+#ns-root .sub{color:var(--soft);margin:2px 0 12px}
+#ns-root .wrap{display:grid;grid-template-columns:minmax(0,640px) minmax(0,1fr);gap:16px}
+@media(max-width:900px){#ns-root .wrap{grid-template-columns:minmax(0,1fr)}}
+#ns-root canvas{width:100%;aspect-ratio:2/1;image-rendering:pixelated;border-radius:8px;border:1px solid var(--line);display:block;background:#12261b;outline:none}
+#ns-root canvas:focus{box-shadow:0 0 0 3px #aae68c55}
+#ns-root .bar{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
+#ns-root button{font:inherit;font-weight:600;min-height:40px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+#ns-root button.on{background:var(--px);color:#0f1d16;border-color:var(--px)}
+#ns-root .hint{color:var(--soft);font-size:13px}
+#ns-root .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px}
+#ns-root .card h3{margin:0 0 8px;font-size:13px;font-weight:600;color:var(--soft)}
+#ns-root .stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#ns-root .stat b{display:block;font-size:22px;font-weight:650;font-variant-numeric:tabular-nums}
+#ns-root .stat span{color:var(--soft);font-size:12.5px}
+#ns-root .meter{height:12px;border-radius:6px;background:#0c1712;overflow:hidden;border:1px solid var(--line)}
+#ns-root .meter i{display:block;height:100%;width:0;background:var(--px);transition:width .1s}
+#ns-root .regs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;font:12.5px/1.3 ui-monospace,Menlo,monospace}
+#ns-root .reg{background:#0c1712;border-radius:6px;padding:4px 6px}
+#ns-root .reg small{display:block;color:var(--soft);font:11px Inter,system-ui,sans-serif}
+#ns-root .reg.chg{outline:1px solid var(--accent)}
+#ns-root pre{margin:0;font:12.5px/1.5 ui-monospace,Menlo,monospace;color:var(--soft);white-space:pre-wrap}
+#ns-root .ok{color:var(--px)} #ns-root .warn{color:var(--accent)} #ns-root .bad{color:var(--bad)}
+#ns-root .banner{display:none;margin-top:10px;padding:10px 12px;border-radius:8px;background:#3a1616;border:1px solid var(--bad);color:#ffd9d9}
+</style>
+
+<h2>Snake on a neural CPU</h2>
+<div class="sub">Every instruction below is executed by the transformer. A real CHIP-8 CPU runs alongside on the same inputs, so any mistake shows up at once.</div>
+<div class="wrap">
+  <div>
+    <canvas id="ns-screen" width="640" height="320" tabindex="0" aria-label="Snake game screen"></canvas>
+    <div class="bar">
+      <button id="ns-neural" class="on">Neural CPU</button>
+      <button id="ns-real">Real CPU</button>
+      <button id="ns-restart">Restart</button>
+      <span class="hint" id="ns-focus">Click the screen, then steer with the arrow keys or WASD.</span>
+    </div>
+    <div class="banner" id="ns-banner"></div>
+    <div class="card" style="margin-top:12px">
+      <h3>Last instructions this frame</h3>
+      <pre id="ns-trace"></pre>
+    </div>
+  </div>
+  <div>
+    <div class="card">
+      <h3>This game</h3>
+      <div class="stats">
+        <div class="stat"><b id="ns-apples">0</b><span>apples</span></div>
+        <div class="stat"><b id="ns-steps">0</b><span>instructions run</span></div>
+        <div class="stat"><b id="ns-match" class="ok">exact</b><span>vs the real CPU</span></div>
+        <div class="stat"><b id="ns-ips">0</b><span>instructions / s (real CHIP-8: 720)</span></div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Confidence this frame</h3>
+      <div class="meter"><i id="ns-meter"></i></div>
+      <div class="hint" id="ns-conf" style="margin-top:6px">Least sure about: waiting for the first frame</div>
+    </div>
+    <div class="card">
+      <h3>Registers</h3>
+      <div class="regs" id="ns-regs"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const cv = $('ns-screen'), cx = cv.getContext('2d');
+  const KEYMAP = {ArrowUp: 2, KeyW: 2, ArrowDown: 8, KeyS: 8, ArrowLeft: 4, KeyA: 4, ArrowRight: 6, KeyD: 6};
+  const NAMES = {2: 'head x', 3: 'head y', 4: 'dir x', 5: 'dir y', 6: 'food x', 7: 'food y', 8: 'head idx',
+                 9: 'tail idx', 10: 'growth', 13: 'score', 15: 'flag'};
+  const held = new Map();            // CHIP-8 key -> frames it has been sent since pressed
+  let frame = 0, cmd = null, busy = false, prevV = [], driver = 'neural';
+
+  const regs = $('ns-regs');
+  const cells = [];
+  const mk = (label, sub) => { const d = document.createElement('div'); d.className = 'reg';
+    d.innerHTML = `<small></small><span></span>`; d.firstChild.textContent = sub ? `${label} \u00b7 ${sub}` : label;
+    regs.appendChild(d); return d; };
+  for (let i = 0; i < 16; i++) cells.push(mk('V' + i.toString(16).toUpperCase(), NAMES[i]));
+  const cPC = mk('PC'), cI = mk('I'), cSP = mk('SP'), cDT = mk('DT');
+  const hex = (v, n) => v.toString(16).toUpperCase().padStart(n, '0');
+
+  function keysMask() {
+    let m = 0;
+    for (const [k, st] of held) {
+      m |= 1 << k;
+      st.sent++;
+      if (st.up && st.sent >= 3) held.delete(k);   // a short tap still reaches the game's next check
+    }
+    return m;
+  }
+  cv.addEventListener('keydown', e => { const k = KEYMAP[e.code]; if (k === undefined) return;
+    e.preventDefault(); const st = held.get(k); if (st) st.up = false; else held.set(k, {sent: 0, up: false}); });
+  cv.addEventListener('keyup', e => { const k = KEYMAP[e.code]; if (k === undefined) return;
+    const st = held.get(k); if (st) st.up = true; });
+  cv.addEventListener('focus', () => $('ns-focus').textContent = 'Steering with arrow keys or WASD.');
+  cv.addEventListener('blur', () => $('ns-focus').textContent = 'Click the screen, then steer with the arrow keys or WASD.');
+  cv.addEventListener('click', () => cv.focus());
+
+  function setDriver(d) { driver = d; cmd = 'reset_' + d;
+    $('ns-neural').classList.toggle('on', d === 'neural'); $('ns-real').classList.toggle('on', d === 'real'); }
+  $('ns-neural').onclick = () => { setDriver('neural'); cv.focus(); };
+  $('ns-real').onclick = () => { setDriver('real'); cv.focus(); };
+  $('ns-restart').onclick = () => { cmd = 'reset_' + driver; cv.focus(); };
+
+  function draw(screenHex) {
+    cx.fillStyle = '#12261b'; cx.fillRect(0, 0, 640, 320);
+    cx.fillStyle = '#aae68c';
+    for (let b = 0; b < 256; b++) {
+      const byte = parseInt(screenHex.substr(b * 2, 2), 16);
+      if (!byte) continue;
+      for (let k = 0; k < 8; k++) if (byte & (0x80 >> k)) {
+        const p = b * 8 + k; cx.fillRect((p % 64) * 10 + 1, Math.floor(p / 64) * 10 + 1, 8, 8);
+      }
+    }
+  }
+
+  function render(d) {
+    draw(d.screen);
+    $('ns-apples').textContent = d.apples;
+    $('ns-steps').textContent = d.steps.toLocaleString();
+    $('ns-ips').textContent = d.ips.toLocaleString();
+    const m = $('ns-match');
+    if (d.driver === 'real') { m.textContent = 'real CPU'; m.className = 'ok'; }
+    else if (d.differs === 0 && !d.first_wrong) { m.textContent = 'exact'; m.className = 'ok'; }
+    else if (d.differs === 0) { m.textContent = 'back in sync'; m.className = 'warn'; }
+    else { m.textContent = `${d.differs} off`; m.className = 'bad'; }
+    const meter = $('ns-meter');
+    if (d.margin === null) { meter.style.width = '0'; $('ns-conf').textContent = 'The real CPU is driving: no network running.'; }
+    else {
+      meter.style.width = Math.min(100, d.margin / 15 * 100) + '%';
+      meter.style.background = d.margin < 2 ? 'var(--bad)' : d.margin < 4 ? 'var(--accent)' : 'var(--px)';
+      $('ns-conf').textContent = `Margin ${d.margin.toFixed(2)} \u00b7 least sure about ${d.margin_out} in ${d.margin_op}` +
+        (d.first_wrong ? ` \u00b7 first wrong bit at instruction ${d.first_wrong.toLocaleString()}` : '');
+    }
+    d.V.forEach((v, i) => { const c = cells[i]; c.lastChild.textContent = '0x' + hex(v, 2) + ' (' + v + ')';
+      c.classList.toggle('chg', prevV.length > 0 && prevV[i] !== v); });
+    prevV = d.V;
+    cPC.lastChild.textContent = '0x' + hex(d.PC, 3); cI.lastChild.textContent = '0x' + hex(d.I, 3);
+    cSP.lastChild.textContent = d.SP; cDT.lastChild.textContent = d.DT;
+    $('ns-trace').textContent = d.trace.join('\n');
+    const b = $('ns-banner');
+    if (d.crashed) { b.style.display = 'block';
+      b.textContent = `The ${d.driver === 'neural' ? 'neural' : 'real'} CPU crashed after ${d.steps.toLocaleString()} instructions` +
+        ` (the program counter left the program, or the game froze). Press Restart to play again.`; }
+    else b.style.display = 'none';
+  }
+
+  async function loop() {
+    for (;;) {
+      const t0 = performance.now();
+      try {
+        const send = cmd; cmd = null;
+        const r = await google.colab.kernel.invokeFunction('ns.step', [keysMask(), send], {});
+        const d = r.data['application/json'];
+        if (d && d.screen) render(d);
+      } catch (e) {
+        $('ns-banner').style.display = 'block';
+        $('ns-banner').textContent = 'Lost the connection to Python. Re-run the demo cell. (' + e + ')';
+        return;
+      }
+      frame++;
+      const wait = Math.max(0, 1000 / 60 - (performance.now() - t0));
+      await new Promise(res => setTimeout(res, wait));
+    }
+  }
+  loop();
+})();
+</script>
+</div>

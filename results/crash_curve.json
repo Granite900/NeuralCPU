@@ -1,0 +1,58 @@
+[
+ {
+  "p": 0.03,
+  "wrong": 17.0,
+  "fatal": 82.0,
+  "apples": 0.0,
+  "survived": 0
+ },
+ {
+  "p": 0.01,
+  "wrong": 47.0,
+  "fatal": 115.0,
+  "apples": 0.0,
+  "survived": 0
+ },
+ {
+  "p": 0.003,
+  "wrong": 351.5,
+  "fatal": 924.0,
+  "apples": 0.0,
+  "survived": 0
+ },
+ {
+  "p": 0.001,
+  "wrong": 1146.5,
+  "fatal": 3898.5,
+  "apples": 0.0,
+  "survived": 0
+ },
+ {
+  "p": 0.0003,
+  "wrong": 2522.0,
+  "fatal": 5217.0,
+  "apples": 1.0,
+  "survived": 0
+ },
+ {
+  "p": 0.0001,
+  "wrong": 9945.5,
+  "fatal": 17045.5,
+  "apples": 5.5,
+  "survived": 0
+ },
+ {
+  "p": 3e-05,
+  "wrong": 30382.5,
+  "fatal": 72937.5,
+  "apples": 14.0,
+  "survived": 0
+ },
+ {
+  "p": 1e-05,
+  "wrong": 86373.0,
+  "fatal": 133308.0,
+  "apples": 23.0,
+  "survived": 0
+ }
+]
